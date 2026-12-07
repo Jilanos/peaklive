@@ -6,6 +6,7 @@ from time import monotonic
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog
 from peaklive.analysis import DbcSummary
+from peaklive.analysis.frame_index import frame_index_path
 from peaklive.analysis.profiling import PROFILER, STAGE_REPORT_REFRESH
 from peaklive.i18n import translate
 from peaklive.services.lifecycle import AcquisitionPhase
@@ -155,7 +156,7 @@ class WorkspaceSession:
         self._replay_generation = generation
         self._reset_session(path.name)
         self._replay_source_path = path
-        self._replay_worker = ReplayWorker(path)
+        self._replay_worker = ReplayWorker(path, index_path=frame_index_path(self._history.path))
         self._pending_replay_batches = []
         self._replay_source_completed_generation = None
         self._replay_worker.records_received.connect(

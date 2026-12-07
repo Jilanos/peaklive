@@ -338,6 +338,8 @@ def app(capture: Path, dbc: Path, signal_count: int, deadline_s: float, sample: 
         result["open"]["gui_thread_hotspots"] = open_sampler.top(12)
     history = window._history
     if history is not None and history.path.exists():
+        index = history.path.with_suffix(".frames.sqlite3")
+        result["open"]["frame_index_bytes"] = index.stat().st_size if index.exists() else 0
         result["open"]["history_db_mb"] = round(history.path.stat().st_size / 1e6, 1)
     if not (ok and ok2):
         window.close()

@@ -10,6 +10,7 @@ from time import perf_counter
 from PySide6.QtCore import QThread, Signal
 
 from peaklive.analysis import iter_trace
+from peaklive.analysis.frame_index import FrameIndexBuilder
 from peaklive.analysis.profiling import PROFILER, STAGE_DISPATCH, STAGE_PARSE
 from peaklive.analysis.replay import TraceCursor
 from peaklive.diagnostics import logger
@@ -85,9 +86,10 @@ class ReplayWorker(QThread):
     # preloading or counting records.
     progressed = Signal(int, int)
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, index_path: Path | None = None) -> None:
         super().__init__()
         self._path = path
+        self._index_path = index_path
         self._stop_requested = Event()
         self._cursor = TraceCursor()
         self._pending_batches = Semaphore(MAX_PENDING_BATCHES)
@@ -129,7 +131,10 @@ class ReplayWorker(QThread):
         anomalies: Counter[str] = Counter()
         record_count = 0
         anomaly_count = 0
+        index = None
         try:
+            if self._index_path is not None:
+                index = FrameIndexBuilder(self._index_path, self._path)
             total = self._path.stat().st_size
             records = PROFILER.timed_iter(
                 STAGE_PARSE, iter_trace(self._path, self._cursor)
@@ -149,6 +154,8 @@ class ReplayWorker(QThread):
                 # neither may be delivered to the presentation side ahead of
                 # the other, and both are equally subject to the bounded
                 # acknowledged transport below.
+                if index is not None and isinstance(record, CanFrame):
+                    index.append(record)
                 batch.append(record)
                 if len(batch) >= BATCH_SIZE:
                     if not self._dispatch(batch):
@@ -174,12 +181,17 @@ class ReplayWorker(QThread):
                         f"{BACKPRESSURE_STALL_TIMEOUT_S:.1f}s"
                     )
                     return
+            if index is not None:
+                index.finish()
             self.progressed.emit(total, total)
             self._succeeded = True
             self.replay_completed.emit()
         except Exception as error:
             logger().exception("replay worker failed: %s", error)
             self.replay_failed.emit(str(error))
+        finally:
+            if index is not None:
+                index.close()
 
     def _reject_if_implausible(self, record_count: int, anomaly_count: int) -> None:
         """Abort a file that is overwhelmingly unparseable rather than replay it.

@@ -547,6 +547,7 @@ class HistoricalSignalStore:
         if self._owned_path:
             try:
                 self._path.unlink(missing_ok=True)
+                self._path.with_suffix(".frames.sqlite3").unlink(missing_ok=True)
             except PermissionError:
                 # Windows can retain a short-lived SQLite file handle while
                 # Qt drains a queued timer. The connection is already closed;

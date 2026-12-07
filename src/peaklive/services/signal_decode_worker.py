@@ -20,6 +20,7 @@ from typing import Any
 from PySide6.QtCore import QThread, Signal
 
 from peaklive.analysis import AmbiguousMessageError, DbcCatalog, HistoricalSignalStore, iter_trace
+from peaklive.analysis.frame_index import frame_index_path, indexed_frames
 from peaklive.domain import BusEvent, CanFrame
 
 #: How many cached frames one cancellation check covers. Small enough that a
@@ -185,7 +186,18 @@ class SourceSignalDecodeWorker(QThread):
         try:
             with HistoricalSignalStore(self._history_path) as history:
                 history.drop_signal(self._signal_name)
-                for record in iter_trace(self._source_path):
+                index_path = frame_index_path(self._history_path)
+                keys = {
+                    (reference.frame_id, reference.is_extended_id)
+                    for reference in self._catalog.signal_references()
+                    if reference.signal_key == self._signal_name
+                    or reference.display_name == self._signal_name
+                }
+                records = (
+                    indexed_frames(index_path, self._source_path, keys)
+                    if index_path.exists() else iter_trace(self._source_path)
+                )
+                for record in records:
                     if self._cancel_requested.is_set():
                         history.drop_signal(self._signal_name)
                         self.cancelled.emit(self._generation)

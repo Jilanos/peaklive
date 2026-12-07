@@ -394,3 +394,79 @@ clear, signal deletion, reopening, write rollback, and nonblocking metadata
 reads during a pending writer operation. SQL tracing verifies that owner
 metadata reads issue no queries. Windows and the complete 500 MB application
 navigation sequence were not rerun. H1/H2/H3/H6/H7/H8 remain outside this fix.
+
+### 2026-12-07: per-identifier raw frame index (H1, priority 3)
+
+Replay now writes a session-local `.frames.sqlite3` sidecar next to the
+history database during its existing first parse. Bounded blocks contain
+source frame positions, timestamps, raw classic-CAN payloads, channel dictionary
+entries, DLC and direction/remote flags. Each record occupies 28 bytes before
+SQLite page and identifier-index overhead. Standard and extended identifiers
+have distinct keys. Bus events are excluded. The builder buffers at most
+8,192 frames and publishes the index atomically after reaching EOF and checking
+the source signature. Cancellation or failure removes the partial index.
+Closing the owning history store removes the sidecar.
+
+Adding a signal resolves its identifier from the current DBC snapshot and reads
+only that identifier's blocks through a SQLite index. The existing decoder and
+history API still decode and store the signal values. Source positions preserve the
+original order, including for legacy display names matching multiple IDs.
+The raw index is independent of the DBC and remains usable after a DBC change.
+Source path, size, modification time and file identity must still match;
+changed or incomplete indexes fail reconstruction and partial signal history
+is removed. Legacy callers without a sidecar retain streaming reconstruction.
+
+The comparison uses baseline `bbb88f3`, the same deterministic ASC captures,
+four initially selected signals and the complete `app` navigation/edit
+sequence. Each size and revision runs in three fresh processes. Measurements
+use Linux Qt offscreen. The machine was shared with other workloads; medians
+reduce variation but do not establish an exclusive-machine latency bound.
+
+
+| Capture | Metric | Before runs | After runs | Before median | After median |
+| --- | --- | --- | --- | ---: | ---: |
+| 100 MB | Open ready s | 73.38 / 72.16 / 77.96 | 71.85 / 71.05 / 71.19 | 73.38 | 71.19 |
+| 100 MB | First paint s | 74.05 / 72.78 / 78.61 | 72.46 / 71.62 / 71.75 | 74.05 | 71.75 |
+| 100 MB | Add total ms | 31441.7 / 32754.1 / 33018.5 | 1852.4 / 1957.2 / 1950.1 | 32754.1 | 1950.1 |
+| 100 MB | Add slowest tick ms | 5565.7 / 13191.5 / 2802.1 | 394.1 / 554.2 / 442.6 | 5565.7 | 442.6 |
+| 500 MB | Open ready s | 407.89 / 370.87 / 398.01 | 378.02 / 378.39 / 383.38 | 398.01 | 378.39 |
+| 500 MB | First paint s | 408.31 / 371.5 / 398.76 | 378.77 / 378.77 / 383.83 | 398.76 | 378.77 |
+| 500 MB | Add total ms | 155750.5 / 161357.3 / 161159.5 | 4516.2 / 4335.2 / 4440.3 | 161159.5 | 4440.3 |
+| 500 MB | Add slowest tick ms | 11102.0 / 12526.1 / 10108.2 | 1139.1 / 1129.9 / 1370.3 | 11102.0 | 1139.1 |
+
+100 MB: median ready time changed by -2.98%; first paint changed by -3.11%. The index occupied 47,321,088 bytes (47.32 MB) in all three runs.
+
+500 MB: median ready time changed by -4.93%; first paint changed by -5.01%. The index occupied 236,331,008 bytes (236.33 MB) in all three runs.
+
+Both median opening measures satisfy the +10% limit at both sizes.
+The lower measured opening times do not establish an opening speedup under
+shared machine load. Some baseline runs overlapped test-suite execution;
+corrected runs followed the green suite. The sidecar adds about 47% of the
+source size. This exceeds the audit's approximate 125 MB estimate at 500 MB;
+the record also retains source order, channels and frame flags.
+
+Every run accepted the same source frame count. The add step showed 8,455
+points at 100 MB and 4,371 points at 500 MB after the additional two-second
+check, on both revisions. As in the original bench, `total` measures time to
+idle plus paint. All lanes still report zero points at the immediate add
+settle, before the late refresh. H6/H8 remain, and synchronous measurements
+and write contention (H7) can still freeze the UI. This fix reduces the
+reconstruction work; it does not eliminate those remaining graph costs.
+
+Reproduce each command three times per revision, after generating the two
+captures with the existing `generate` command:
+
+```sh
+QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py app build/perf/trace-100mb-120ids.asc build/perf/trace-120ids.dbc
+QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py app build/perf/trace-500mb-120ids.asc build/perf/trace-120ids.dbc
+```
+
+Validation: full Linux suite 864 passed, 1 skipped; eight new index tests
+passed; Ruff and diff checks passed. Tests compare ASC/TRC parser output with
+indexed frames, preserve source order across blocks and identifiers, verify
+standard/extended IDs, remote/Tx flags, channels and DLC, reject changed
+sources, discard cancelled builds and partial signal history, and reuse raw
+frames with a changed DBC. A decoder spy verifies that only the requested
+identifier reaches the decoder and that reconstruction never invokes the text
+parser. Owned-history cleanup is covered. Windows and large-TRC performance
+remain unverified. H2/H3/H6/H7/H8 remain outside this fix.
