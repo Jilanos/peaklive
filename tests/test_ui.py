@@ -47,10 +47,10 @@ def test_main_window_has_accessible_workspace_and_explicit_lifecycle(qtbot, tmp_
     # nothing when a handful of frames span microseconds - as they do here on a
     # fast machine, whatever the axis range. The subject is that every frame
     # reached the graph, so assert on the former.
-    qtbot.waitUntil(lambda: window.trace_table.rowCount() == 32)
+    qtbot.waitUntil(lambda: window.trace_table.model().rowCount() == 32)
     qtbot.waitUntil(lambda: window._plot_curve.xData is not None)
     qtbot.waitUntil(lambda: len(window._plot_curve.xData) == 32)
-    assert window.trace_table.rowCount() == 32
+    assert window.trace_table.model().rowCount() == 32
     assert len(window._plot_curve.xData) == 32
 
     qtbot.mouseClick(window.stop_button, Qt.MouseButton.LeftButton)
@@ -77,7 +77,7 @@ def test_main_window_loads_dbc_and_plots_selected_signal(qtbot, tmp_path):
     # The inspector is selection-driven: it stays on its empty state until the
     # operator picks a trace row, and never follows the incoming frames.
     assert "Select a trace row" in window.inspector.text()
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     assert "Speed = 123.4 km/h" in window.inspector.text()
 
 

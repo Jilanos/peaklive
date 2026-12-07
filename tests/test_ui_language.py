@@ -321,9 +321,9 @@ def test_switching_language_preserves_filters_selection_and_shown_signals(qtbot,
     window._signal_favorite_changed(signal, True)
     window.trace_panel.filter_bar.id_filter.setText("0x123")
     window.trace_panel.filter_bar._read_filters()
-    window.trace_table.setCurrentCell(2, 0)
-    selected_row = window.trace_table.currentRow()
-    rows_before = window.trace_table.rowCount()
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(2, 0))
+    selected_row = window.trace_table.currentIndex().row()
+    rows_before = window.trace_table.model().rowCount()
 
     window._select_locale("fr")
     window._select_locale("en")
@@ -332,8 +332,8 @@ def test_switching_language_preserves_filters_selection_and_shown_signals(qtbot,
     assert window._favorite_signal_names == {signal}
     assert window.trace_panel.filter_bar.id_filter.text() == "0x123"
     assert window.trace_panel.settings.arbitration_id == "0x123"
-    assert window.trace_table.currentRow() == selected_row
-    assert window.trace_table.rowCount() == rows_before
+    assert window.trace_table.currentIndex().row() == selected_row
+    assert window.trace_table.model().rowCount() == rows_before
 
 
 def test_switching_language_keeps_the_cursors_and_the_measured_range(qtbot, tmp_path):
@@ -356,7 +356,7 @@ def test_switching_language_keeps_the_cursors_and_the_measured_range(qtbot, tmp_
 def test_switching_language_during_live_capture_touches_no_worker(qtbot, tmp_path):
     window = _window(qtbot, tmp_path)
     window._start_acquisition()
-    qtbot.waitUntil(lambda: window.trace_table.rowCount() > 0)
+    qtbot.waitUntil(lambda: window.trace_table.model().rowCount() > 0)
     worker = window._worker
     session = window._facts.source
     frames_before = window._facts.report().frame_count
@@ -376,7 +376,7 @@ def test_switching_language_during_live_capture_touches_no_worker(qtbot, tmp_pat
 def test_a_warning_already_on_screen_re_reads_in_the_new_language(qtbot, tmp_path):
     window = _window(qtbot, tmp_path)
     window._start_acquisition()
-    qtbot.waitUntil(lambda: window.trace_table.rowCount() > 0)
+    qtbot.waitUntil(lambda: window.trace_table.model().rowCount() > 0)
     window._open_trace(tmp_path / "unused.asc")
     assert window.session_note.text() == translate("trace.open_blocked_by_acquisition")
 
@@ -410,7 +410,7 @@ def test_switching_language_leaves_can_identities_and_values_untouched(qtbot, tm
     window = _window(qtbot, tmp_path)
     window._load_dbc_path(_dbc(tmp_path))
     window._render_frames([_speed_frame(1.0, 1234)])
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     english = window.inspector.text()
 
     window._select_locale("fr")
@@ -509,7 +509,7 @@ def test_trace_filters_match_the_stored_decode_code_not_its_caption(qtbot, tmp_p
     filter_bar.status_filter.setCurrentIndex(filter_bar.status_filter.findData("decoded"))
     filter_bar._read_filters()
     window.trace_panel.refresh()
-    shown_before = window.trace_table.rowCount()
+    shown_before = window.trace_table.model().rowCount()
 
     window._select_locale("fr")
 
@@ -517,7 +517,7 @@ def test_trace_filters_match_the_stored_decode_code_not_its_caption(qtbot, tmp_p
     assert filter_bar.status_filter.currentData() == "decoded"
     assert filter_bar.status_filter.currentText() == translate("trace.decode_decoded")
     assert window.trace_panel.settings.decode_status == "decoded"
-    assert window.trace_table.rowCount() == shown_before
+    assert window.trace_table.model().rowCount() == shown_before
 
 
 def test_an_active_filter_chip_re_reads_without_altering_the_filter(qtbot, tmp_path):

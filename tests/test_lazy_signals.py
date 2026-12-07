@@ -93,7 +93,7 @@ def test_deselecting_a_signal_drops_it_without_disturbing_the_session(qtbot, tmp
     window = _workspace(qtbot, tmp_path)
     _load(window, _capture(tmp_path), qtbot, selected={FIRST})
     report_before = window.report_panel.text
-    rows_before = window.trace_table.rowCount()
+    rows_before = window.trace_table.model().rowCount()
 
     window._signal_shown_changed(SECOND, True)
     _await_backfill(window, qtbot)
@@ -102,7 +102,7 @@ def test_deselecting_a_signal_drops_it_without_disturbing_the_session(qtbot, tmp
     assert _samples(window, SECOND) == 0
     assert _samples(window, FIRST) > 0
     assert window.report_panel.text == report_before
-    assert window.trace_table.rowCount() == rows_before
+    assert window.trace_table.model().rowCount() == rows_before
 
 
 def test_a_signal_already_ingested_live_is_not_decoded_again(qtbot, tmp_path):

@@ -470,3 +470,72 @@ frames with a changed DBC. A decoder spy verifies that only the requested
 identifier reaches the decoder and that reconstruction never invokes the text
 parser. Owned-history cleanup is covered. Windows and large-TRC performance
 remain unverified. H2/H3/H6/H7/H8 remain outside this fix.
+
+### 2026-12-07: bounded virtual trace table (H2, priority 4)
+
+The trace now uses `QTableView` and `TraceTableModel`. The model retains at
+most one capacity's worth of record references and formats cells on demand.
+It creates no `QTableWidgetItem`. Each append removes the old head in one
+model operation and inserts only the incoming rows that will survive the
+capacity limit. A full refresh replaces record references without formatting
+every cell.
+
+The display policy is unchanged. During replay, each presentation flush still
+projects at most the last 256 pending records. Settling restores the filtered
+projection of the retained 5,000-record buffer. This fix does not decide between
+all frames and a tail-only display during loading. That owner decision remains
+pending. Filtering, column order/width/format, record selection, inspector
+linkage, row copy, language changes and follow-tail use the model. The README
+capture script masks sensitive columns through a paint delegate.
+
+The comparison uses baseline `b40c028`, deterministic 100/500 MB ASC captures,
+four selected signals, and the same 1600x900 combined workspace. Each size and
+revision runs in three fresh processes, sequentially, with Linux Qt offscreen.
+The baseline uses an isolated source snapshot. Other workloads were present on
+the machine. These are observed medians, not a latency bound for an otherwise
+idle machine.
+
+The bench's new `--open-only` option records opening and trace scrolling before
+skipping the graph navigation and signal-edit steps. After opening, the bench
+pauses follow-tail, scrolls to the top, paints, then times `scrollToBottom()`
+plus a forced table paint. Each process contributes one scroll measurement.
+
+| Capture | Metric | Before runs | After runs | Before median | After median |
+| --- | --- | --- | --- | ---: | ---: |
+| 100 MB | Open ready s | 77.66 / 74.62 / 74.33 | 67.27 / 67.08 / 66.43 | 74.62 | 67.08 |
+| 100 MB | First paint s | 78.31 / 75.24 / 74.88 | 67.9 / 67.7 / 66.83 | 75.24 | 67.7 |
+| 100 MB | Scroll to bottom + paint ms | 2.022 / 3.0 / 2.015 | 2.827 / 3.542 / 2.954 | 2.022 | 2.954 |
+| 500 MB | Open ready s | 395.9 / 419.96 / 387.1 | 349.81 / 363.0 / 359.23 | 395.9 | 359.23 |
+| 500 MB | First paint s | 396.66 / 420.73 / 387.49 | 350.37 / 363.77 / 359.92 | 396.66 | 359.92 |
+| 500 MB | Scroll to bottom + paint ms | 2.345 / 2.312 / 2.015 | 3.011 / 2.81 / 4.99 | 2.312 | 3.011 |
+
+Median ready time decreased by 10.1% at 100 MB and 9.3% at 500 MB.
+Median scroll plus paint increased by 0.93 ms and 0.70 ms respectively.
+Cell formatting now happens during paint.
+
+All twelve runs accepted every source frame and retained 5,000 displayed rows.
+Every measured scroll reached the bottom. Scroll timings cover the table in
+the combined workspace; they do not measure painting a full-height trace view.
+
+Reproduce each command three times per revision:
+
+```sh
+QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py app build/perf/trace-100mb-120ids.asc build/perf/trace-120ids.dbc --signals 4 --open-only
+QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py app build/perf/trace-500mb-120ids.asc build/perf/trace-120ids.dbc --signals 4 --open-only
+```
+
+Validation: full Linux suite 869 passed, 1 skipped; Ruff and diff checks
+passed. The suite ran with `QT_QPA_PLATFORM=offscreen` and
+`--basetemp build/perf/pytest-table`. The initial run had two acquisition-test
+failures because the shared `/tmp` tmpfs had less than the recorder's 2 GiB
+free-space threshold. Moving test fixtures to the worktree's ext4 filesystem
+resolved those failures without changing guards or assertions.
+
+Tests cover lazy formatting, bounded model notifications, selection through
+rollover and expiry, configured row copy, and the sampled loading projection
+followed by the authoritative retained window. Existing UI tests cover filters,
+column formats/width/order, follow-tail, inspector linkage and language changes.
+A 1200x650 demo trace panel matched all 780,000 pixels before and after. A
+capture delegate check confirmed masked paint text with unchanged model
+data. Windows and large-TRC performance remain unverified. H3/H6/H7/H8 remain
+outside this fix.

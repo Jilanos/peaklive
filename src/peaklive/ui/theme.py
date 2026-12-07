@@ -144,7 +144,8 @@ QFrame#workspaceHeaderGroupRule {{ border: none; border-left: 1px solid {BORDER}
 QPushButton#chipButton {{ background: #1d2a3b; border: 1px solid {BORDER}; color: {ACCENT_SOFT};
                           font-weight: 600; min-height: 22px; padding: 0 8px; }}
 QPushButton:disabled, QToolButton:disabled {{ background: #334155; color: {TEXT_MUTED}; }}
-QComboBox, QListWidget, QTableWidget, QTreeWidget, QLineEdit, QSpinBox, QPlainTextEdit {{
+QComboBox, QListWidget, QTableWidget, QTableView, QTreeWidget,
+QLineEdit, QSpinBox, QPlainTextEdit {{
     background: {SURFACE_DEEP}; border: 1px solid {BORDER_SUBTLE}; border-radius: 5px;
     color: {TEXT}; selection-background-color: {ACCENT}; min-height: 26px;
 }}

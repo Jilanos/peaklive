@@ -4,28 +4,26 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QModelIndex, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QLabel,
     QMenu,
-    QTableWidget,
-    QTableWidgetItem,
+    QTableView,
     QVBoxLayout,
     QWidget,
 )
 
 from peaklive.analysis import TraceBuffer, TraceRecord, filter_records, matches
-from peaklive.analysis.trace import DEFAULT_TRACE_CAPACITY, cell_text
+from peaklive.analysis.trace import cell_text
 from peaklive.domain import TraceColumn, TraceFilterSettings
 from peaklive.i18n import translate
 from peaklive.ui.debounce import INTERACTIVE_DEBOUNCE_MS, Debouncer
 from peaklive.ui.panels.trace_filters import TraceFilterBar
+from peaklive.ui.panels.trace_model import RECORD_INDEX_ROLE, TraceTableModel
 from peaklive.ui.widgets import StateNote
-
-RECORD_INDEX_ROLE = Qt.ItemDataRole.UserRole + 3
 
 
 class TraceViewPanel(QWidget):
@@ -67,12 +65,14 @@ class TraceViewPanel(QWidget):
         self.follow_checkbox.toggled.connect(self._follow_toggled)
         self.filter_bar.follow_slot_layout.addWidget(self.follow_checkbox)
 
-        self.table = QTableWidget(0, 0, objectName="traceTable")
+        self.table = QTableView(objectName="traceTable")
+        self.model = TraceTableModel(self.table)
+        self.table.setModel(self.model)
         self.table.setAccessibleName(translate("trace.table"))
         self.table.setAlternatingRowColors(True)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.table.currentCellChanged.connect(self._selection_changed)
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+        self.table.selectionModel().currentChanged.connect(self._selection_changed)
         self.table.verticalScrollBar().valueChanged.connect(self._scrolled)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
@@ -172,20 +172,12 @@ class TraceViewPanel(QWidget):
 
     def apply_columns(self, columns: list[TraceColumn]) -> None:
         self.columns = columns
-        visible = [column for column in columns if column.visible]
-        self.table.setColumnCount(len(visible))
-        self.table.setHorizontalHeaderLabels(
-            [translate(f"trace.column_{column.key}") for column in visible]
-        )
-        capacity = self._buffer.capacity if self._buffer is not None else DEFAULT_TRACE_CAPACITY
-        for index, column in enumerate(visible):
+        with QSignalBlocker(self.table.selectionModel()), QSignalBlocker(
+            self.table.verticalScrollBar()
+        ):
+            self.model.set_columns(columns)
+        for index, column in enumerate(self.model.columns):
             self.table.setColumnWidth(index, column.width)
-            if column.key == "frame":
-                header_item = self.table.horizontalHeaderItem(index)
-                if header_item is not None:
-                    header_item.setToolTip(
-                        translate("trace.column_frame_help").format(capacity=capacity)
-                    )
         self.refresh()
 
     # ---- rendering ----------------------------------------------------
@@ -204,11 +196,10 @@ class TraceViewPanel(QWidget):
             return
         selected = self._selected_record
         filtered = filter_records(buffer, self.settings)
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(filtered.records))
-        for row, record in enumerate(filtered.records):
-            self._write_row(row, record)
-        self.table.blockSignals(False)
+        with QSignalBlocker(self.table.selectionModel()), QSignalBlocker(
+            self.table.verticalScrollBar()
+        ):
+            self.model.replace(filtered.records, buffer.capacity)
         self._restore_selection(selected)
         self._refresh_state(filtered.total, len(filtered.records), filtered.hidden, buffer.capacity)
         self._scroll_to_tail()
@@ -224,44 +215,27 @@ class TraceViewPanel(QWidget):
         if buffer is None:
             return
         matched = [record for record in records if matches(record, self.settings)]
-        self.table.blockSignals(True)
-        self.table.setUpdatesEnabled(False)
-        try:
-            first_row = self.table.rowCount()
-            self.table.setRowCount(first_row + len(matched))
-            for offset, record in enumerate(matched):
-                self._write_row(first_row + offset, record)
-            if self._selected_record is not None and buffer.record(self._selected_record) is None:
-                self._clear_selection()
-            overflow = self.table.rowCount() - buffer.capacity
-            if overflow > 0:
-                # Drop the aged-out head through the model in one operation.
-                self.table.model().removeRows(0, overflow)
-        finally:
-            self.table.setUpdatesEnabled(True)
-            self.table.blockSignals(False)
+        selected = self._selected_record
+        with QSignalBlocker(self.table.selectionModel()), QSignalBlocker(
+            self.table.verticalScrollBar()
+        ):
+            self.model.append(matched, buffer.capacity)
+        if selected is not None and buffer.record(selected) is None:
+            self._clear_selection()
+        else:
+            self._restore_selection(selected)
         filtered_total = len(buffer)
+        shown = self.model.rowCount()
         self._refresh_state(
-            filtered_total,
-            self.table.rowCount(),
-            max(0, filtered_total - self.table.rowCount()),
-            buffer.capacity,
+            filtered_total, shown, max(0, filtered_total - shown), buffer.capacity,
         )
         self._scroll_to_tail()
 
-    def _write_row(self, row: int, record: TraceRecord) -> None:
-        for index, column in enumerate(
-            column for column in self.columns if column.visible
-        ):
-            item = QTableWidgetItem(cell_text(record, column.key, column.value_format))
-            item.setData(RECORD_INDEX_ROLE, record.index)
-            self.table.setItem(row, index, item)
-
     def _context_menu(self, position) -> None:
         row = self.table.rowAt(position.y())
-        if row < 0:
+        if row < 0 or self.model.columnCount() == 0:
             return
-        record_index = self.table.item(row, 0).data(RECORD_INDEX_ROLE)
+        record_index = self.model.index(row, 0).data(RECORD_INDEX_ROLE)
         record = self._buffer.record(record_index) if self._buffer is not None else None
         if record is None:
             return
@@ -270,8 +244,8 @@ class TraceViewPanel(QWidget):
         copy_action.triggered.connect(
             lambda: QApplication.clipboard().setText(
                 chr(9).join(
-                    self.table.item(row, column).text()
-                    for column in range(self.table.columnCount())
+                    self.model.index(row, column).data()
+                    for column in range(self.model.columnCount())
                 )
             )
         )
@@ -322,50 +296,32 @@ class TraceViewPanel(QWidget):
         )
 
     def retranslate(self) -> None:
-        """Re-caption the table and its state text; rows are never rebuilt.
+        """Refresh translated headers and cells without resetting the rows.
 
-        Re-heading the columns in place is deliberate: `apply_columns` would
-        re-render every row and lose the selected record and the scroll
-        position, which a language change has to keep.
+        Keeping model indexes preserves selection and scroll position across
+        a language change.
         """
         self.filter_bar.retranslate()
         self.follow_checkbox.setText(translate("trace.follow_tail"))
         self.follow_checkbox.setToolTip(translate("trace.follow_tail"))
         self.follow_checkbox.setAccessibleName(translate("trace.follow_tail"))
         self.table.setAccessibleName(translate("trace.table"))
-        visible = [column for column in self.columns if column.visible]
-        self.table.setHorizontalHeaderLabels(
-            [translate(f"trace.column_{column.key}") for column in visible]
-        )
-        capacity = self._buffer.capacity if self._buffer is not None else DEFAULT_TRACE_CAPACITY
-        for index, column in enumerate(visible):
-            if column.key != "frame":
-                continue
-            header_item = self.table.horizontalHeaderItem(index)
-            if header_item is not None:
-                header_item.setToolTip(
-                    translate("trace.column_frame_help").format(capacity=capacity)
-                )
+        self.model.retranslate()
         self.tail_note.retranslate()
         self.note.retranslate()
         if self._state is not None:
             self._refresh_state(*self._state)
 
     def selected_index(self) -> int | None:
-        row = self.table.currentRow()
-        if row < 0 or self.table.columnCount() == 0:
-            return None
-        item = self.table.item(row, 0)
-        if item is None:
-            return None
-        value = item.data(RECORD_INDEX_ROLE)
+        value = self.table.currentIndex().data(RECORD_INDEX_ROLE)
         return int(value) if value is not None else None
 
     def select_record(self, record_index: int) -> bool:
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item is not None and item.data(RECORD_INDEX_ROLE) == record_index:
-                self.table.setCurrentCell(row, 0)
+        if not self.model.columnCount():
+            return False
+        for row, record in enumerate(self.model.records):
+            if record.index == record_index:
+                self.table.setCurrentIndex(self.model.index(row, 0))
                 self._selected_record = record_index
                 return True
         return False
@@ -379,20 +335,13 @@ class TraceViewPanel(QWidget):
 
     def _clear_selection(self) -> None:
         self._selected_record = None
-        self.table.blockSignals(True)
-        self.table.clearSelection()
-        self.table.setCurrentCell(-1, -1)
-        self.table.blockSignals(False)
+        with QSignalBlocker(self.table.selectionModel()):
+            self.table.clearSelection()
+            self.table.setCurrentIndex(QModelIndex())
         self.record_selected.emit(-1)
 
-    def _selection_changed(self, row: int, column: int, previous_row: int, previous: int) -> None:
-        del column, previous_row, previous
-        if row < 0 or self.table.columnCount() == 0:
-            self.record_selected.emit(-1)
-            return
-        item = self.table.item(row, 0)
-        if item is None:
-            return
-        value = item.data(RECORD_INDEX_ROLE)
+    def _selection_changed(self, current: QModelIndex, previous: QModelIndex) -> None:
+        del previous
+        value = current.data(RECORD_INDEX_ROLE)
         self._selected_record = int(value) if value is not None else None
         self.record_selected.emit(int(value) if value is not None else -1)

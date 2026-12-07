@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
 from peaklive.analysis.dbc import DecodedSignal
@@ -206,11 +206,11 @@ def test_the_frame_column_header_explains_that_retention_stays_bounded(qtbot):
     panel.set_buffer(buffer)
     panel.apply_columns(default_trace_columns())
 
-    header_item = panel.table.horizontalHeaderItem(0)
+    model = panel.table.model()
 
-    assert panel.table.horizontalHeaderItem(0).text()
-    assert "25" in header_item.toolTip()
-    assert panel.table.item(0, 0).text() == "1"
+    assert model.headerData(0, Qt.Orientation.Horizontal)
+    assert "25" in model.headerData(0, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole)
+    assert panel.table.model().index(0, 0).data() == "1"
 
 
 def test_the_frame_column_survives_filtering_and_selection(qtbot):
@@ -221,8 +221,8 @@ def test_the_frame_column_survives_filtering_and_selection(qtbot):
     panel.apply_columns(default_trace_columns())
     panel.apply_settings(TraceFilterSettings(show_events=False))
 
-    assert panel.table.rowCount() == 2
-    assert [panel.table.item(row, 0).text() for row in range(2)] == ["1", "2"]
+    assert panel.table.model().rowCount() == 2
+    assert [panel.table.model().index(row, 0).data() for row in range(2)] == ["1", "2"]
     assert panel.select_record(0)
     assert panel.selected_index() == 0
 
@@ -247,3 +247,84 @@ def test_trace_context_menu_is_record_aware_for_events(qtbot, monkeypatch):
     panel._context_menu(QPoint(1, max(1, panel.table.rowHeight(0) // 2)))
 
     assert actions == [["Copy row"]]
+
+
+def test_virtual_model_formats_only_requested_cells_and_bounds_large_flushes(qtbot, monkeypatch):
+    from PySide6.QtCore import QModelIndex
+
+    from peaklive.ui.panels import trace_model
+
+    buffer = TraceBuffer(capacity=3)
+    panel = TraceViewPanel()
+    qtbot.addWidget(panel)
+    panel.set_buffer(buffer)
+    panel.apply_columns(default_trace_columns())
+    formatted = []
+    original = trace_model.cell_text
+
+    def counted(record, key, value_format):
+        formatted.append((record.index, key))
+        return original(record, key, value_format)
+
+    monkeypatch.setattr(trace_model, "cell_text", counted)
+    records = [buffer.add_frame(CanFrame(float(i), 0x123, b"\x01")) for i in range(20)]
+    panel.append_records(records)
+    panel.refresh()
+
+    assert formatted == []
+    model = panel.table.model()
+    assert [record.index for record in model.records] == [17, 18, 19]
+    assert model.index(0, 0).data() == "18"
+    assert formatted == [(17, "frame")]
+    assert model.index(0, 0).data(trace_model.RECORD_INDEX_ROLE) == 17
+    assert model.data(QModelIndex()) is None
+    assert model.rowCount(model.index(0, 0)) == 0
+    assert model.columnCount(model.index(0, 0)) == 0
+    assert formatted == [(17, "frame")]
+
+
+def test_virtual_model_preserves_selection_until_the_record_ages_out(qtbot, qtmodeltester):
+    buffer = TraceBuffer(capacity=3)
+    panel = TraceViewPanel()
+    qtbot.addWidget(panel)
+    panel.set_buffer(buffer)
+    panel.apply_columns(default_trace_columns())
+    qtmodeltester.check(panel.model, force_py=True)
+    panel.append_records([buffer.add_frame(CanFrame(float(i), 0x123, b"")) for i in range(3)])
+    assert panel.select_record(1)
+    selected = []
+    panel.record_selected.connect(selected.append)
+
+    panel.append_records([buffer.add_frame(CanFrame(3.0, 0x123, b""))])
+    assert panel.selected_index() == 1
+    assert panel.table.currentIndex().row() == 0
+    assert -1 not in selected
+    panel.append_records([buffer.add_frame(CanFrame(4.0, 0x123, b""))])
+    assert panel.selected_index() is None
+    assert selected[-1] == -1
+    assert [record.index for record in panel.model.records] == [2, 3, 4]
+
+
+def test_virtual_table_copies_visible_columns_in_their_configured_format(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from peaklive.domain import TraceColumn
+
+    buffer = _buffer()
+    panel = TraceViewPanel()
+    qtbot.addWidget(panel)
+    panel.set_buffer(buffer)
+    panel.apply_columns([
+        TraceColumn("data", value_format="dec"),
+        TraceColumn("id", value_format="hex"),
+    ])
+    panel.show()
+    qtbot.waitExposed(panel)
+
+    def copy(menu, position):
+        del position
+        menu.actions()[0].trigger()
+
+    monkeypatch.setattr(QMenu, "exec_", copy)
+    panel._context_menu(QPoint(1, max(1, panel.table.rowHeight(0) // 2)))
+    assert QApplication.clipboard().text() == "1 2\t0x123"

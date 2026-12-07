@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication, QHeaderView
+from PySide6.QtWidgets import QApplication, QHeaderView, QStyledItemDelegate
 
 from peaklive.adapters import FakeCanAdapter
 from peaklive.analysis.dbc import signal_display_title
@@ -37,6 +37,14 @@ SOURCES = {
 }
 
 
+class RedactedTraceDelegate(QStyledItemDelegate):
+    """Mask sensitive trace text at paint time without changing source records."""
+
+    def initStyleOption(self, option, index) -> None:
+        super().initStyleOption(option, index)
+        option.text = "Masqué"
+
+
 def redact_widgets(window: MainWindow) -> None:
     """Redact actual widget text, so sensitive pixels never enter the PNG."""
     tree = window.explorer_panel.tree
@@ -55,8 +63,9 @@ def redact_widgets(window: MainWindow) -> None:
     tree.blockSignals(False)
     for column, spec in enumerate(c for c in window.trace_panel.columns if c.visible):
         if spec.key in {"id", "data", "message"}:
-            for row in range(window.trace_table.rowCount()):
-                window.trace_table.item(row, column).setText("Masqué")
+            window.trace_table.setItemDelegateForColumn(
+                column, RedactedTraceDelegate(window.trace_table)
+            )
     body = window.inspector.body.text()
     for key in ("arbitration_id", "payload", "payload_bytes", "database", "message"):
         label = translate(f"inspector.{key}")
@@ -215,14 +224,14 @@ def main() -> None:
             mode("trace")
             window.inspector_panel.set_hidden(False)
             window.workspace.setSizes([280, 1000, 400])
-            for row in range(window.trace_table.rowCount()):
-                item = window.trace_table.item(row, 0)
+            for row in range(window.trace_table.model().rowCount()):
+                item = window.trace_table.model().index(row, 0)
                 record = window._trace.record(item.data(RECORD_INDEX_ROLE))
                 if record is not None and record.message_name == "Motor_Status":
-                    window.trace_table.setCurrentCell(row, 0)
+                    window.trace_table.setCurrentIndex(window.trace_table.model().index(row, 0))
                     break
             else:
-                window.trace_table.setCurrentCell(0, 0)
+                window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
             capture("trace.png")
             window.inspector_panel.set_hidden(True)
             window.signals_panel.set_hidden(True)

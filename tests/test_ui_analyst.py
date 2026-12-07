@@ -84,7 +84,7 @@ def test_inspector_describes_the_selected_frame(qtbot, tmp_path):
     window._load_dbc_path(_dbc(tmp_path, "vehicle.dbc", VEHICLE_DBC))
     window._render_frames([_speed_frame(1.0, 1234)])
 
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     text = window.inspector.text()
 
     assert "FRAME" in text
@@ -101,7 +101,7 @@ def test_inspector_describes_a_selected_event_row(qtbot, tmp_path):
     window = _window(qtbot, tmp_path)
     window._render_acquisition_event(BusEvent(2.0, "error_frame", "PCAN error frame 0x4"))
 
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     text = window.inspector.text()
 
     assert "EVENT" in text
@@ -113,7 +113,7 @@ def test_inspector_explains_an_undecodable_frame(qtbot, tmp_path):
     window = _window(qtbot, tmp_path)
     window._render_frames([CanFrame(1.0, 0x7FF, b"\xaa")])
 
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     text = window.inspector.text()
 
     assert DECODE_UNKNOWN in text
@@ -125,7 +125,7 @@ def test_inspector_ignores_incoming_frames_while_a_row_is_selected(qtbot, tmp_pa
     window = _window(qtbot, tmp_path)
     window._load_dbc_path(_dbc(tmp_path, "vehicle.dbc", VEHICLE_DBC))
     window._render_frames([_speed_frame(1.0, 1000)])
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     before = window.inspector.text()
 
     window._render_frames([_speed_frame(index / 10, 2000) for index in range(20)])
@@ -138,7 +138,7 @@ def test_inspector_clears_when_the_selected_record_ages_out(qtbot, tmp_path):
     window._trace = window._trace.__class__(capacity=3)
     window.trace_panel.set_buffer(window._trace)
     window._render_frames([CanFrame(0.0, 0x100, b"\x01")])
-    window.trace_table.setCurrentCell(0, 0)
+    window.trace_table.setCurrentIndex(window.trace_table.model().index(0, 0))
     assert "0x100" in window.inspector.text()
 
     window._render_frames([CanFrame(float(i), 0x200 + i, b"\x02") for i in range(1, 6)])
@@ -331,7 +331,7 @@ def test_each_trace_filter_narrows_the_display_only(qtbot, tmp_path):
     window = _window(qtbot, tmp_path)
     _seed_mixed_trace(window, tmp_path)
     panel = window.trace_panel
-    assert panel.table.rowCount() == 3
+    assert panel.table.model().rowCount() == 3
 
     def flush() -> None:
         # The expensive filter recompute is debounced; a test that drives
@@ -341,48 +341,48 @@ def test_each_trace_filter_narrows_the_display_only(qtbot, tmp_path):
 
     panel.id_filter.setText("0x123")
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
     assert len(window._trace) == 3
     panel.id_filter.clear()
     flush()
 
     panel.message_filter.setText("vehicle")
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
     panel.message_filter.clear()
     flush()
 
     panel.signal_filter.setText("speed")
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
     panel.signal_filter.clear()
     flush()
 
     panel.status_filter.setCurrentIndex(panel.status_filter.findData(DECODE_UNKNOWN))
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
     panel.status_filter.setCurrentIndex(0)
     flush()
 
     panel.event_filter.setText("error")
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
     panel.event_filter.clear()
     flush()
 
     panel.time_start_filter.setText("2.5")
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
     panel.time_start_filter.clear()
     flush()
 
     panel.show_events.setChecked(False)
     flush()
-    assert panel.table.rowCount() == 2
+    assert panel.table.model().rowCount() == 2
     panel.show_events.setChecked(True)
     panel.show_frames.setChecked(False)
     flush()
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
 
 
 def test_active_filters_appear_as_removable_chips(qtbot, tmp_path):
@@ -403,7 +403,7 @@ def test_active_filters_appear_as_removable_chips(qtbot, tmp_path):
 
     panel.clear_filters_button.click()
     assert panel.chips.findChildren(QAbstractButton) == []
-    assert panel.table.rowCount() == 3
+    assert panel.table.model().rowCount() == 3
 
 
 def test_a_filter_matching_nothing_is_distinct_from_an_empty_trace(qtbot, tmp_path):
@@ -415,7 +415,7 @@ def test_a_filter_matching_nothing_is_distinct_from_an_empty_trace(qtbot, tmp_pa
     panel.id_filter.setText("0x7FF")
     panel._filters_debouncer.flush()
 
-    assert panel.table.rowCount() == 0
+    assert panel.table.model().rowCount() == 0
     assert "No row matches the active filters" in panel.note.text()
     assert panel.note.level == "warning"
 
@@ -461,17 +461,17 @@ def test_column_visibility_order_width_and_format_take_effect(qtbot, tmp_path):
     qtbot.addWidget(dialog)
 
     dialog.findChild(QCheckBox, "columnVisible_channel").setChecked(False)
-    assert window.trace_table.columnCount() == 8
+    assert window.trace_table.model().columnCount() == 8
 
     dialog.findChild(QSpinBox, "columnWidth_id").setValue(140)
     assert window.trace_table.columnWidth(2) == 140
 
     data_format = dialog.findChild(QComboBox, "columnFormat_data")
     data_format.setCurrentIndex(data_format.findData("bin"))
-    assert window.trace_table.item(0, 4).text() == "00000001 00000010"
+    assert window.trace_table.model().index(0, 4).data() == "00000001 00000010"
 
     data_format.setCurrentIndex(data_format.findData("dec"))
-    assert window.trace_table.item(0, 4).text() == "1 2"
+    assert window.trace_table.model().index(0, 4).data() == "1 2"
 
     keys_before = [column.key for column in window.selected_profile.trace_columns]
     time_index = keys_before.index("time")
@@ -498,7 +498,7 @@ def test_column_configuration_persists_across_a_restart(qtbot, tmp_path):
 
     assert not restored_column.visible
     assert restored_column.width == 44
-    assert restored.trace_table.columnCount() == 8
+    assert restored.trace_table.model().columnCount() == 8
 
 
 def test_sustained_ingestion_stays_bounded_without_per_row_removal(qtbot, tmp_path):
@@ -506,24 +506,19 @@ def test_sustained_ingestion_stays_bounded_without_per_row_removal(qtbot, tmp_pa
     window._trace = window._trace.__class__(capacity=200)
     window.trace_panel.set_buffer(window._trace)
 
-    removals = 0
-    original = window.trace_table.removeRow
-
-    def counted(row):
-        nonlocal removals
-        removals += 1
-        original(row)
-
-    window.trace_table.removeRow = counted  # type: ignore[method-assign]
+    removals = []
+    window.trace_table.model().rowsRemoved.connect(
+        lambda parent, first, last: removals.append(last - first + 1)
+    )
     for batch in range(20):
         window._render_frames(
             [CanFrame(float(batch * 64 + i), 0x100, b"\x01") for i in range(64)]
         )
 
     assert len(window._trace) == 200
-    assert window.trace_table.rowCount() == 200
-    # The old workspace called removeRow once per aged-out row; this one never does.
-    assert removals == 0
+    assert window.trace_table.model().rowCount() == 200
+    # Each rollover removes the whole aged-out head in one model operation.
+    assert removals == [56] + [64] * 16
 
 
 def test_the_operator_can_leave_the_live_tail_and_come_back(qtbot, tmp_path):
@@ -726,7 +721,7 @@ def test_bus_state_follows_the_acquisition_lifecycle(qtbot, tmp_path):
 
     window._start_acquisition()
     assert window.bus_state == "connecting"
-    qtbot.waitUntil(lambda: window.trace_table.rowCount() > 0)
+    qtbot.waitUntil(lambda: window.trace_table.model().rowCount() > 0)
     assert window.bus_state == "running"
 
     window._stop_acquisition()
@@ -792,7 +787,7 @@ def test_replay_shows_progress_and_clears_it_when_done(qtbot, tmp_path):
     assert window.progress.isVisible()
     qtbot.waitUntil(lambda: not window.progress.isVisible(), timeout=5000)
 
-    assert window.trace_table.rowCount() >= 1
+    assert window.trace_table.model().rowCount() >= 1
     assert "capture.asc" in window.report_view.toPlainText()
 
 

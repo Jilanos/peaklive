@@ -58,7 +58,7 @@ def test_the_identifier_stays_put_across_an_acquisition(qtbot, tmp_path):
     before = window.build.text()
 
     window._start_acquisition()
-    qtbot.waitUntil(lambda: window.trace_table.rowCount() > 0)
+    qtbot.waitUntil(lambda: window.trace_table.model().rowCount() > 0)
     window._stop_acquisition()
     qtbot.waitUntil(lambda: window.start_button.isEnabled())
 

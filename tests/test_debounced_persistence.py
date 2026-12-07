@@ -132,7 +132,7 @@ def test_a_burst_of_filter_keystrokes_recomputes_the_table_once(qtbot, tmp_path)
     assert refreshes == []
     panel._filters_debouncer.flush()
     assert refreshes == [True]
-    assert panel.table.rowCount() == 1
+    assert panel.table.model().rowCount() == 1
 
 
 # ---- signal search recompute ------------------------------------------------

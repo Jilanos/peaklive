@@ -145,14 +145,18 @@ def test_one_coalesced_flush_projects_a_bounded_number_of_trace_rows(qtbot, tmp_
 
     # Ingestion is complete the moment the frames land; only the display waits.
     assert len(window._trace) == len(batch)
-    assert window.trace_table.rowCount() == 0
+    assert window.trace_table.model().rowCount() == 0
 
     window._flush_presentation()
-    assert window.trace_table.rowCount() == MAX_ROWS_PER_FLUSH
+    assert window.trace_table.model().rowCount() == MAX_ROWS_PER_FLUSH
+    assert [record.index for record in window.trace_panel.model.records] == list(
+        range(len(batch) - MAX_ROWS_PER_FLUSH, len(batch))
+    )
 
     # Settling re-renders the authoritative window from the bounded buffer.
     window._settle_presentation()
-    assert window.trace_table.rowCount() == min(len(batch), window._trace.capacity)
+    assert window.trace_table.model().rowCount() == min(len(batch), window._trace.capacity)
+    assert window.trace_panel.model.records == list(window._trace)
 
 
 def test_the_graphs_repaint_once_per_tick_rather_than_once_per_batch(qtbot, tmp_path):
@@ -269,7 +273,7 @@ def test_a_large_load_leaves_every_retained_store_inside_its_bound(qtbot, tmp_pa
 
     assert len(window._trace) == window._trace.capacity
     assert len(window._frames) == min(frames, window._frames.capacity)
-    assert window.trace_table.rowCount() <= window._trace.capacity
+    assert window.trace_table.model().rowCount() <= window._trace.capacity
     for name in window._series.names:
         series = window._series.series(name)
         assert len(series) <= series.capacity

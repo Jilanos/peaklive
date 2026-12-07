@@ -283,7 +283,10 @@ def _points(window) -> int:  # type: ignore[no-untyped-def]
     return total
 
 
-def app(capture: Path, dbc: Path, signal_count: int, deadline_s: float, sample: bool) -> dict:
+def app(
+    capture: Path, dbc: Path, signal_count: int, deadline_s: float, sample: bool,
+    open_only: bool = False,
+) -> dict:
     import tempfile
 
     from PySide6.QtWidgets import QApplication
@@ -342,6 +345,25 @@ def app(capture: Path, dbc: Path, signal_count: int, deadline_s: float, sample: 
         result["open"]["frame_index_bytes"] = index.stat().st_size if index.exists() else 0
         result["open"]["history_db_mb"] = round(history.path.stat().st_size / 1e6, 1)
     if not (ok and ok2):
+        window.close()
+        return result
+
+    # Measure a user leaving the tail and scrolling back, including viewport paint.
+    table = window.trace_panel.table
+    window.trace_panel.set_follow_tail(False)
+    table.scrollToTop()
+    table.grab()
+    clock._process()
+    tick = time.perf_counter()
+    table.scrollToBottom()
+    table.grab()
+    result["trace_scroll"] = {
+        "bottom_paint_ms": round((time.perf_counter() - tick) * 1000, 3),
+        "rows": table.model().rowCount(),
+        "at_bottom": table.verticalScrollBar().value() == table.verticalScrollBar().maximum(),
+    }
+    window.trace_panel.set_follow_tail(True)
+    if open_only:
         window.close()
         return result
 
@@ -594,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--deadline-s", type=float, default=1800.0)
     ap.add_argument("--sample", action="store_true",
                     help="sample the GUI thread's stack during every step and report hotspots")
+    ap.add_argument("--open-only", action="store_true",
+                    help="measure opening and trace scrolling, then skip graph navigation")
     pt = sub.add_parser("paint")
     pt.add_argument("--points", type=int, default=4000)
     pt.add_argument("--repeats", type=int, default=30)
@@ -615,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
         output = stages(arguments.capture, arguments.dbc)
     else:
         output = app(arguments.capture, arguments.dbc, arguments.signals,
-                     arguments.deadline_s, arguments.sample)
+                     arguments.deadline_s, arguments.sample, arguments.open_only)
     print(json.dumps(output, indent=1))
     return 0
 
