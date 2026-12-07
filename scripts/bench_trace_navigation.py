@@ -1,6 +1,6 @@
 """Benchmark trace opening and graph navigation on large synthetic captures.
 
-Three subcommands, each printing one JSON object so results can be tabulated:
+Each subcommand prints one JSON object so results can be tabulated:
 
     # 1. Write a realistic capture (ASC or text TRC) and a matching DBC.
     uv run python scripts/bench_trace_navigation.py generate \
@@ -14,6 +14,12 @@ Three subcommands, each printing one JSON object so results can be tabulated:
     #    drive zoom, pan, fit, add signal and remove signal and time each.
     QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py app \
         build/perf/trace-100mb.asc build/perf/trace-120ids.dbc --signals 4
+
+    # 4. Compare translucent and opaque grid repaints per lane.
+    QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py paint
+
+    # 5. Isolate synchronous zoom/pan calls on a reusable SQLite history.
+    QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py metadata
 
 Generated files belong under `build/` (gitignored). Each `app` run should be
 its own process so `peak_rss_mb` (ru_maxrss) describes that case only.
@@ -459,6 +465,63 @@ def app(capture: Path, dbc: Path, signal_count: int, deadline_s: float, sample: 
     return result
 
 
+def metadata_navigation(path: Path, samples: int, signals: int, repeats: int) -> dict:
+    """Isolate range-change calls and metadata reads, without event-loop paint.
+
+    Reuse a real SQLite history across runs. The default sample count models
+    four selected signals in the audit's 500 MB / 120-identifier capture.
+    This does not measure asynchronous viewport reads or time to correct data.
+    """
+    import statistics
+
+    from PySide6.QtWidgets import QApplication
+
+    from peaklive.analysis import HistoricalSignalStore, SeriesStore
+    from peaklive.ui.panels.graph_stack import GraphStackPanel
+
+    if samples <= 0 or signals <= 0 or repeats <= 0:
+        raise ValueError("samples, signals and repeats must be positive")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exists = path.exists()
+    QApplication.instance() or QApplication([])
+    with HistoricalSignalStore(path) as history:
+        if not exists:
+            for offset in range(0, samples, 4096):
+                history.append_many(
+                    (f"signal{i % signals}", i // signals * 120 / 1858, i % 101, None)
+                    for i in range(offset, min(offset + 4096, samples))
+                )
+        if history.data_revision()[0] != samples:
+            raise ValueError("Existing history has a different sample count; use a new path")
+        panel = GraphStackPanel()
+        panel.begin_session(live=False)
+        panel.sync(SeriesStore(), {f"signal{i}" for i in range(signals)})
+        panel._history = history
+        panel.zoom(0.5)
+        result = {"mode": "metadata", "samples": samples, "signals": signals,
+                  "repeats": repeats}
+        try:
+            for name, action in (
+                ("bounds", history.bounds),
+                ("revision", history.data_revision),
+                ("zoom", lambda: panel.zoom(0.999)),
+                ("pan", lambda: panel.anchor_plot.getViewBox().translateBy(x=0.01)),
+                ("refresh_metadata", lambda: (
+                    history.bounds(), history.bounds(), history.bounds(), history.data_revision()
+                )),
+            ):
+                timings = []
+                for _ in range(repeats):
+                    start = time.perf_counter()
+                    action()
+                    timings.append((time.perf_counter() - start) * 1000)
+                result[name + "_median_ms"] = round(statistics.median(timings), 4)
+        finally:
+            panel._history = None
+            panel.close()
+        return result
+
+
 def paint(points: int, repeats: int) -> dict:
     """Cost of repainting one lane like GraphStackPanel builds it, by variant."""
     import numpy as np
@@ -532,9 +595,18 @@ def main(argv: list[str] | None = None) -> int:
     pt = sub.add_parser("paint")
     pt.add_argument("--points", type=int, default=4000)
     pt.add_argument("--repeats", type=int, default=30)
+    md = sub.add_parser("metadata", help="isolate synchronous navigation on a SQLite history")
+    md.add_argument("--history", type=Path, default=Path("build/perf/navigation.sqlite3"))
+    md.add_argument("--samples", type=int, default=260416)
+    md.add_argument("--signals", type=int, default=4)
+    md.add_argument("--repeats", type=int, default=30)
     arguments = parser.parse_args(argv)
     if arguments.command == "paint":
         output = paint(arguments.points, arguments.repeats)
+    elif arguments.command == "metadata":
+        output = metadata_navigation(
+            arguments.history, arguments.samples, arguments.signals, arguments.repeats
+        )
     elif arguments.command == "generate":
         output = generate(arguments.size_mb, arguments.format, arguments.ids, arguments.out)
     elif arguments.command == "stages":

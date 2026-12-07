@@ -17,6 +17,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from peaklive.analysis.history_metadata import session_metadata
+
 
 def rows_to_summary(rows):
     for signal, timestamp, encoded, _numeric, unit in rows:
@@ -65,6 +67,7 @@ class HistoricalSignalStore:
             self._connection = sqlite3.connect(
                 self._path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout
             )
+            self._metadata = session_metadata(self._path, self._connection)
             return
         # sqlite3's own default (5s) silently retries a lock conflict before
         # raising; a caller with its own explicit bounded-wait contract (the
@@ -118,12 +121,21 @@ class HistoricalSignalStore:
             "last_ts REAL NOT NULL, last_value TEXT NOT NULL)"
         )
         self._connection.commit()
+        self._metadata = session_metadata(self._path, self._connection)
 
     @property
     def path(self) -> Path:
         return self._path
 
     def append_many(self, samples: Iterable[tuple[str, float, Any, str | None]]) -> int:
+        with self._metadata.lock:
+            try:
+                return self._append_many(samples)
+            except BaseException:
+                self._connection.rollback()
+                raise
+
+    def _append_many(self, samples: Iterable[tuple[str, float, Any, str | None]]) -> int:
         rows = []
         for signal, timestamp, value, unit in samples:
             numeric = (
@@ -268,7 +280,13 @@ class HistoricalSignalStore:
             rows,
         )
         self._record_run_events(rows)
+        last = self._connection.execute(
+            "SELECT COALESCE(MAX(sample_id), 0) FROM samples"
+        ).fetchone()[0]
+        low = min(row[1] for row in rows)
+        high = max(row[1] for row in rows)
         self._connection.commit()
+        self._metadata.appended(low, high, len(rows), int(last))
         return len(rows)
 
     def _record_run_events(
@@ -334,12 +352,7 @@ class HistoricalSignalStore:
         return tuple((float(timestamp), json.loads(value)) for timestamp, value in rows)
 
     def bounds(self) -> tuple[float, float] | None:
-        row = self._connection.execute(
-            "SELECT MIN(timestamp), MAX(timestamp) FROM samples"
-        ).fetchone()
-        if row is None or row[0] is None:
-            return None
-        return float(row[0]), float(row[1])
+        return self._metadata.snapshot[0]
 
     def signal_bounds(self, signal: str) -> tuple[float, float] | None:
         row = self._connection.execute(
@@ -351,10 +364,7 @@ class HistoricalSignalStore:
 
     def data_revision(self) -> tuple[int, int]:
         """Return an immutable identity for the currently committed samples."""
-        row = self._connection.execute(
-            "SELECT COUNT(*), COALESCE(MAX(sample_id), 0) FROM samples"
-        ).fetchone()
-        return int(row[0]), int(row[1])
+        return self._metadata.snapshot[1]
 
     def exact(
         self, signal: str, start: float, end: float, *, limit: int = 20_000
@@ -498,6 +508,12 @@ class HistoricalSignalStore:
         return result
 
     def clear(self) -> None:
+        with self._metadata.lock:
+            with self._connection:
+                self._clear()
+            self._metadata.snapshot = None, (0, 0)
+
+    def _clear(self) -> None:
         # Reset must be atomic across raw samples, every summary level and the
         # overview cache: leaving any derived table populated let a cleared,
         # reused store still answer queries with the previous session's data.
@@ -509,6 +525,12 @@ class HistoricalSignalStore:
         self._connection.commit()
 
     def drop_signal(self, signal: str) -> None:
+        with self._metadata.lock:
+            with self._connection:
+                self._drop_signal(signal)
+            self._metadata.reload(self._connection)
+
+    def _drop_signal(self, signal: str) -> None:
         self._connection.execute("DELETE FROM samples WHERE signal = ?", (signal,))
         self._connection.execute("DELETE FROM summary WHERE signal = ?", (signal,))
         self._connection.execute("DELETE FROM overview_cache WHERE signal = ?", (signal,))
@@ -521,6 +543,7 @@ class HistoricalSignalStore:
             return
         self._connection.close()
         self._connection = None  # type: ignore[assignment]
+        del self._metadata
         if self._owned_path:
             try:
                 self._path.unlink(missing_ok=True)

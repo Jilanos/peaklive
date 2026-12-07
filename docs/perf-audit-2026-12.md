@@ -350,3 +350,47 @@ including the new axis and metadata tests. Ruff passed. Before/after renders
 were inspected. The axis test checks unchanged tick geometry and labels,
 opaque blended colours and placement behind the ViewBox. Windows paint and
 interactive mouse behaviour remain unverified.
+
+
+### 2026-12-07: in-memory history extent and revision (H5, priority 2)
+
+History connections for the same resolved session path share an immutable
+metadata snapshot through a weak registry. `bounds()` and `data_revision()`
+perform no SQL and acquire no writer lock. Appends extend the cached bounds
+and count after a successful commit. The largest sample ID is read through
+the primary key on the writer connection. Clear publishes empty metadata;
+signal deletion rebuilds it on the deleting thread. Failed writes roll back
+without publishing partial metadata. Existing files are scanned once when
+first attached. This cache covers the current in-process store API writers.
+
+The new `metadata` mode in the baseline bench isolates real
+`GraphStackPanel.zoom` and `ViewBox.translateBy` calls without event-loop
+painting or asynchronous viewport reads. It reuses 260,416 SQLite samples
+across four signals, matching the decoded sample count of the audit workload
+at 500 MB. The timestamps follow the same 120-identifier / 1,858-frame/s
+density. Both sides used 30 operations per case in three fresh processes on
+the same database. The baseline ran the equivalent loop before the cache
+change. Values below are medians within each process, then across processes.
+
+| GUI operation | Before runs ms | After runs ms | Before median ms | After median ms |
+| --- | --- | --- | ---: | ---: |
+| `bounds()` | 15.5420 / 15.6568 / 15.6816 | 0.0001 / 0.0001 / 0.0001 | 15.6568 | 0.0001 |
+| `data_revision()` | 9.9792 / 10.2614 / 10.0997 | 0.0001 / 0.0001 / 0.0001 | 10.0997 | 0.0001 |
+| Zoom step | 17.5338 / 16.6249 / 16.9658 | 0.5318 / 0.5031 / 0.5218 | 16.9658 | 0.5218 |
+| Pan step | 16.5720 / 16.8923 / 17.4208 | 0.5745 / 0.5455 / 0.5421 | 16.8923 | 0.5455 |
+| Three bounds + revision | 57.8272 / 59.0896 / 57.5550 | 0.0002 / 0.0002 / 0.0002 | 57.8272 | 0.0002 |
+
+Both measured synchronous navigation steps are below the 2 ms target.
+Sub-microsecond metadata timings indicate loop/timer overhead; they are not
+precise latency estimates. Reproduce three times:
+
+```sh
+QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py metadata --samples 260416 --signals 4 --repeats 30
+```
+
+Validation: full Linux suite 856 passed, 1 skipped; Ruff and diff checks passed.
+Tests cover shared owner/writer/read-only connections, out-of-order appends,
+clear, signal deletion, reopening, write rollback, and nonblocking metadata
+reads during a pending writer operation. SQL tracing verifies that owner
+metadata reads issue no queries. Windows and the complete 500 MB application
+navigation sequence were not rerun. H1/H2/H3/H6/H7/H8 remain outside this fix.
