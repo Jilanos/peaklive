@@ -8,7 +8,7 @@ This audit covers two scenarios on application revision `a73cdb4`:
 2. Navigating the graphs: zoom in, zoom out, pan, fit, and adding or removing a
    signal after the capture is loaded.
 
-The audit only measures. No application code was changed. Acquisition and
+The original audit only measures. Applied fixes are recorded below. Acquisition and
 PCAN hardware are out of scope. The earlier audits
 (`docs/trace-performance-audit.md`, `docs/audit-2026-09-13-trace-loading.md`)
 used captures of up to 200k frames. This audit goes up to 7.8 M frames
@@ -318,3 +318,35 @@ Each gain is estimated from the measurements above. None has been prototyped.
 5. **Variance.** The 10 MB opens varied from 8.4 to 17.8 s with machine load.
    A quiet reference machine and three repetitions per case would make these
    numbers a regression baseline.
+
+
+## Fixes applied
+
+### 2026-12-07: opaque grid (H4, priority 1)
+
+`GraphAxis` retains the standard tick positions, labels and density-dependent
+alpha calculation. It blends each grid pen with `theme.PLOT_BACKGROUND` and
+paints the resulting opaque strokes behind curves and cursors. Curve width,
+downsampling and navigation behaviour are unchanged. Grid intersections can
+differ slightly because two translucent strokes previously accumulated alpha.
+
+The `paint` bench now includes the production axis and uses the application
+background for both variants. Linux Qt offscreen, 1600 x 220 px, 4,000 points,
+30 pan repaints per process, three fresh processes:
+
+| Full repaint per graph | Run 1 ms | Run 2 ms | Run 3 ms | Median ms |
+| --- | ---: | ---: | ---: | ---: |
+| Original translucent grid | 28.97 | 29.12 | 29.80 | 29.12 |
+| Opaque blended grid | 4.19 | 4.54 | 4.52 | 4.52 |
+
+Median reduction: 24.60 ms per graph (84.5%). Reproduce three times:
+
+```sh
+QT_QPA_PLATFORM=offscreen uv run python scripts/bench_trace_navigation.py paint --points 4000 --repeats 30
+```
+
+Validation: full Linux suite 851 passed, 1 skipped; 57 focused tests passed
+including the new axis and metadata tests. Ruff passed. Before/after renders
+were inspected. The axis test checks unchanged tick geometry and labels,
+opaque blended colours and placement behind the ViewBox. Windows paint and
+interactive mouse behaviour remain unverified.

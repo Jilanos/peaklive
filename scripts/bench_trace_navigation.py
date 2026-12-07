@@ -465,11 +465,15 @@ def paint(points: int, repeats: int) -> dict:
     import pyqtgraph as pg
     from PySide6.QtWidgets import QApplication
 
+    from peaklive.ui import theme
+    from peaklive.ui.panels.graph_axis import GraphAxis
+
     QApplication.instance() or QApplication([])
     x = np.linspace(0.0, 4000.0, points)
     y = np.sin(x / 50.0) * 100 + np.random.default_rng(1).normal(0, 5, points)
     variants = {
         "as_shipped_pen2_axes": dict(width=2, axes=True),
+        "opaque_grid_pen2_axes": dict(width=2, axes=True, opaque=True),
         "pen1_axes": dict(width=1, axes=True),
         "pen2_axes_no_grid": dict(width=2, axes=True, grid=False),
         "pen2_no_axes": dict(width=2, axes=False),
@@ -477,7 +481,12 @@ def paint(points: int, repeats: int) -> dict:
     }
     result: dict = {"mode": "paint", "points": points, "lane_px": "1600x220"}
     for label, variant in variants.items():
-        plot = pg.PlotWidget()
+        axes = (
+            {side: GraphAxis(side) for side in ("left", "bottom")}
+            if variant.get("opaque") else None
+        )
+        plot = pg.PlotWidget(axisItems=axes)
+        plot.setBackground(theme.PLOT_BACKGROUND)
         plot.resize(1600, 220)
         if variant.get("grid", True):
             plot.showGrid(x=True, y=True, alpha=0.25)

@@ -7,6 +7,7 @@ from peaklive.analysis import HistoricalSignalStore, SeriesStore
 from peaklive.i18n import translate
 from peaklive.services.history_worker import HistoryViewportWorker
 from peaklive.ui import theme
+from peaklive.ui.panels.graph_axis import GraphAxis
 from peaklive.ui.panels.graph_controls import GraphControlsBar
 from peaklive.ui.panels.graph_history import curve_points, viewport
 from peaklive.ui.panels.graph_lane_header import RAW_PREVIEW_KEY, build_lane, lane_identity
@@ -124,7 +125,10 @@ class GraphStackPanel(GraphStackText, GraphNavigation, QWidget):
                 .replace(" ", "_")
             )
             title, detail = lane_identity(self._store, signal_name)
-            plot = pg.PlotWidget(objectName=f"livePlot_{object_name}")
+            plot = pg.PlotWidget(
+                objectName=f"livePlot_{object_name}",
+                axisItems={side: GraphAxis(side) for side in ("left", "bottom")},
+            )
             plot.setAccessibleName(translate("graph.plot_accessible"))
             plot.setBackground(theme.PLOT_BACKGROUND)
             plot.showGrid(x=True, y=True, alpha=0.25)
